@@ -1,15 +1,13 @@
 import org.junit.jupiter.api.Test
 import org.junit.jupiter.api.assertThrows
+import uk.co.suskins.Input
 import uk.co.suskins.parse
+import uk.co.suskins.parseInput
 import kotlin.test.assertEquals
 
 class CronParserTest {
     @Test
-    fun `can parse an input`() {
-        val input = "*/15 0 1,15 * 1-5 /usr/bin/find"
-
-        val result = parse(input)
-
+    fun `formats the complete schedule in CLI order`() {
         assertEquals(
             """
             minute         0 15 30 45
@@ -19,471 +17,111 @@ class CronParserTest {
             day of week    1 2 3 4 5
             command        /usr/bin/find
             """.trimIndent(),
-            result
+            parse("*/15 0 1,15 * 1-5 /usr/bin/find"),
         )
     }
 
     @Test
-    fun `can parse minutes`() {
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1,15 * 1-5 /usr/bin/find")
+    fun `expands literals wildcards steps ranges and lists for every field`() {
+        val fields = listOf(
+            0..59 to 15,
+            0..23 to 12,
+            1..31 to 15,
+            1..12 to 6,
+            1..7 to 3,
         )
-
-        assertEquals(
-            """
-            minute         0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31 32 33 34 35 36 37 38 39 40 41 42 43 44 45 46 47 48 49 50 51 52 53 54 55 56 57 58 59
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("* 0 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         0 15 30 45
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("*/15 0 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         0 1 2 3 4 5 6 7 8 9 10 11 12
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("0-12 0 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         0 12
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("0,12 0 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertThrows<IllegalArgumentException> {
-            parse("75 1 15 1 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1-90 1 15 1 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1,90 1 15 1 1 /usr/bin/find")
+        fields.forEachIndexed { index, (bounds, step) ->
+            val low = bounds.first
+            val high = bounds.last
+            val lastInRange = low + 2
+            val cases = listOf(
+                "$high" to listOf(high),
+                "*" to bounds.toList(),
+                "*/$step" to (bounds step step).toList(),
+                "$low-$lastInRange" to (low..lastInRange).toList(),
+                "$high,$low,$high" to listOf(high, low),
+            )
+            cases.forEach { (expression, expected) ->
+                assertEquals(expected.joinToString(" "), fieldValue(index, expression), "field $index: $expression")
+            }
         }
     }
 
     @Test
-    fun `can parse hours`() {
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0 1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 * 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0 12
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 */12 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0 1 2 3 4 5 6 7 8 9 10 11 12
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0-12 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0 12
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0,12 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 63 15 1 1 /usr/bin/find")
+    fun `rejects numbers outside each field's bounds`() {
+        val fields = listOf(0..59, 0..23, 1..31, 1..12, 1..7)
+        fields.forEachIndexed { index, bounds ->
+            val high = bounds.last + 1
+            for (expression in listOf("$high", "${bounds.first}-$high", "${bounds.first},$high")) {
+                assertEquals("Invalid argument $high", assertThrows<IllegalArgumentException> {
+                    fieldValue(index, expression)
+                }.message)
+            }
         }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1-63 15 1 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1,63 15 1 1 /usr/bin/find")
+        for (index in 2..4) {
+            assertEquals("Invalid argument 0", assertThrows<IllegalArgumentException> {
+                fieldValue(index, "0")
+            }.message)
         }
     }
 
     @Test
-    fun `can parse days`() {
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 * 1-5 /usr/bin/find")
-        )
+    fun `keeps the existing grammar edge cases`() {
+        assertEquals("", fieldValue(0, "5-1"))
+        assertEquals("0 15 30 45", fieldValue(0, "5/15"))
+        assertThrows<IllegalArgumentException> { fieldValue(0, "*/0") }
+        assertThrows<NumberFormatException> { fieldValue(0, "1,2-4") }
+    }
 
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1 2 3 4 5 6 7 8 9 10 11 12 13 14 15 16 17 18 19 20 21 22 23 24 25 26 27 28 29 30 31
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 * * 1-5 /usr/bin/find")
-        )
+    @Test
+    fun `trims outside whitespace and treats the command as text`() {
+        val input = "15,15,16,17,18 0 1 1 1 ./hello/world"
+        assertEquals(parse(input), parse("   $input    "))
+        assertEquals("15 16 17 18", fieldValue(0, "15,15,16,17,18"))
+        assertEquals("command        ./hello/world", parse(input).lineSequence().last())
+        assertEquals("command        helloworld", parse("1 1 1 1 1 helloworld").lineSequence().last())
+    }
 
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1 16 31
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 */15 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1 2 3 4 5 6 7 8 9 10 11 12
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1-12 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1 15
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1,15 * 1-5 /usr/bin/find")
-        )
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 35 1 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 1-35 1 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 1,35 1 1 /usr/bin/find")
+    @Test
+    fun `requires five time fields and one space delimited command`() {
+        for (line in listOf("1 1 1 /bin/find", "1 1 1 1 1 1 /bin/find", "1 1 1 1 1 echo hello", "1  1 1 1 1 echo")) {
+            assertEquals("Five time arguments required", assertThrows<IllegalArgumentException> {
+                parse(line)
+            }.message)
         }
     }
 
     @Test
-    fun `can parse months`() {
+    fun `keeps the old formatter's newline behavior for a command token`() {
+        val result = parse("1 1 1 1 1 first\r\nsecond")
         assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1 2 3 4 5 6 7 8 9 10 11 12
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 * 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1 7
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 */6 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1 2 3 4 5 6
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1-6 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1 6
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1,6 1-5 /usr/bin/find")
-        )
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 15 15 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 15 1-15 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 15 1,15 1 /usr/bin/find")
-        }
-    }
-
-    @Test
-    fun `can parse day of week`() {
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 1 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1 2 3 4 5 6 7
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 * /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1 4 7
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 */3 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1 2 3 4 5
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 1-5 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1 6
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 1,6 /usr/bin/find")
-        )
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 15 1 8 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 15 1 1-8 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 15 1 1,8 /usr/bin/find")
-        }
-    }
-
-    @Test
-    fun `can parse command`() {
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15 0 1 1 1 /usr/bin/find")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        helloworld
-            """.trimIndent(),
-            parse("15 0 1 1 1 helloworld")
-        )
-
-        assertEquals(
-            """
-            minute         15
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        /hello/world
-            """.trimIndent(),
-            parse("15 0 1 1 1 /hello/world")
+            "            minute         1\n" +
+                "            hour           1\n" +
+                "            day of month   1\n" +
+                "            month          1\n" +
+                "            day of week    1\n" +
+                "            command        first\nsecond",
+            result,
         )
     }
 
     @Test
-    fun `can parse edge cases`() {
-        assertEquals(
-            """
-            minute         15 16 17 18
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15,16,17,18 0 1 1 1 /usr/bin/find")
-        )
+    fun `preserves the public Input constructor and per field lazy parsing`() {
+        val input = Input("not-a-number", "0", "1,15", "1", "*/3", "run")
+        assertEquals("0", input.parseHours())
+        assertEquals("1 15", input.parseDayOfMonth())
+        assertEquals("1", input.parseMonth())
+        assertEquals("1 4 7", input.parseDayOfWeek())
+        assertEquals("run", input.parseCommand())
+        assertThrows<NumberFormatException> { input.parseMinutes() }
 
-        assertEquals(
-            """
-            minute         15 16 17 18
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("   15,16,17,18 0 1 1 1 /usr/bin/find    ")
-        )
-
-        assertEquals(
-            """
-            minute         15 16 17 18
-            hour           0
-            day of month   1
-            month          1
-            day of week    1
-            command        /usr/bin/find
-            """.trimIndent(),
-            parse("15,15,16,17,18 0 1 1 1 /usr/bin/find")
-        )
+        val split = parseInput("*/15 0 1 1 1 run")
+        assertEquals("0 15 30 45", split.parseMinutes())
+        assertEquals("run", split.parseCommand())
     }
 
-    @Test
-    fun `Only accepts 5 time arguments`() {
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 1 /usr/bin/find")
-        }
-
-        assertThrows<IllegalArgumentException> {
-            parse("1 1 1 1 1 1 /usr/bin/find")
-        }
+    private fun fieldValue(index: Int, expression: String): String {
+        val fields = MutableList(5) { "1" }.apply { this[index] = expression }
+        return parse((fields + "run").joinToString(" ")).lineSequence().elementAt(index).drop(15)
     }
 }
